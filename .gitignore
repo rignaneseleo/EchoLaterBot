@@ -38,3 +38,4 @@ build/
 htmlcov/
 .coverage
 .pytest_cache/
+reminders.db
