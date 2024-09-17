@@ -102,10 +102,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     # Schedule the reminder
     if context.job_queue:
-        context.job_queue.run_once(
+        job = context.job_queue.run_once(
             send_reminder,
             delay_seconds,
             data=(user_id, message_type, content, message_id),
+            name=str(user_id),
         )
         await update.message.reply_text(
             f"I'll remind you about this in {delay_seconds} seconds 😘",
@@ -160,7 +161,7 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     conn.close()
 
 
-async def delete_all_memos(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Delete all reminders for the user from both database and job queue."""
     user_id = update.effective_user.id
 
@@ -168,6 +169,7 @@ async def delete_all_memos(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     conn = sqlite3.connect("reminders.db")
     c = conn.cursor()
     c.execute("DELETE FROM reminders WHERE user_id = ?", (user_id,))
+    deleted_count = c.rowcount
     conn.commit()
     conn.close()
 
@@ -177,7 +179,12 @@ async def delete_all_memos(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         for job in current_jobs:
             job.schedule_removal()
 
-    await update.message.reply_text("All your reminders have been deleted!")
+    if deleted_count > 0 or len(current_jobs) > 0:
+        await update.message.reply_text(
+            f"All your reminders have been deleted! (Removed {deleted_count} from database and {len(current_jobs)} from job queue)"
+        )
+    else:
+        await update.message.reply_text("You don't have any reminders to delete.")
 
 
 def main() -> None:
@@ -193,7 +200,7 @@ def main() -> None:
     job_queue.set_application(application)
 
     # Add handlers
-    application.add_handler(CommandHandler("delete_all_memos", delete_all_memos))
+    application.add_handler(CommandHandler("reset", reset))
     application.add_handler(
         MessageHandler(filters.ALL & ~filters.COMMAND, handle_message)
     )
@@ -202,7 +209,5 @@ def main() -> None:
     application.run_polling()
 
 
-if __name__ == "__main__":
-    main()
 if __name__ == "__main__":
     main()
