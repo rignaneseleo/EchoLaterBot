@@ -37,7 +37,7 @@ def setup_database():
     c = conn.cursor()
     c.execute(
         """CREATE TABLE IF NOT EXISTS reminders
-                 (user_id INTEGER, message TEXT, scheduled_time REAL)"""
+                 (user_id INTEGER, message TEXT, scheduled_time REAL, message_id INTEGER)"""
     )
     conn.commit()
     conn.close()
@@ -49,6 +49,7 @@ async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
     user_id = update.effective_user.id
     message = update.message.text
+    message_id = update.message.message_id
     delay_seconds = random.uniform(3600, 172800)  # Random delay between 1h and 48h
     delay_seconds = 5
 
@@ -56,7 +57,8 @@ async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     conn = sqlite3.connect("reminders.db")
     c = conn.cursor()
     c.execute(
-        "INSERT INTO reminders VALUES (?, ?, ?)", (user_id, message, delay_seconds)
+        "INSERT INTO reminders VALUES (?, ?, ?, ?)",
+        (user_id, message, delay_seconds, message_id),
     )
     conn.commit()
     conn.close()
@@ -64,10 +66,11 @@ async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     # Schedule the reminder
     if context.job_queue:
         context.job_queue.run_once(
-            send_reminder, delay_seconds, data=(user_id, message)
+            send_reminder, delay_seconds, data=(user_id, message, message_id)
         )
         await update.message.reply_text(
-            f"I'll remind you about that in {delay_seconds} seconds 😘"
+            f"I'll remind you about this in {delay_seconds} seconds 😘",
+            reply_to_message_id=message_id,
         )
     else:
         await update.message.reply_text("Sorry, I can't schedule reminders right now.")
@@ -75,14 +78,17 @@ async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a reminder to the user and remove it from the database."""
-    user_id, message = context.job.data
-    await context.bot.send_message(user_id, f"Here's your reminder:\n\n{message}")
+    user_id, message, message_id = context.job.data
+    await context.bot.send_message(
+        user_id, "Here's your reminder:", reply_to_message_id=message_id
+    )
 
     # Remove the reminder from the database
     conn = sqlite3.connect("reminders.db")
     c = conn.cursor()
     c.execute(
-        "DELETE FROM reminders WHERE user_id = ? AND message = ?", (user_id, message)
+        "DELETE FROM reminders WHERE user_id = ? AND message = ? AND message_id = ?",
+        (user_id, message, message_id),
     )
     conn.commit()
     conn.close()
