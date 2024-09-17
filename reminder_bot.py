@@ -180,9 +180,7 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             job.schedule_removal()
 
     if deleted_count > 0 or len(current_jobs) > 0:
-        await update.message.reply_text(
-            f"All your reminders have been deleted! (Removed {deleted_count} from database and {len(current_jobs)} from job queue)"
-        )
+        await update.message.reply_text(f"All your reminders have been deleted!")
     else:
         await update.message.reply_text("You don't have any reminders to delete.")
 
