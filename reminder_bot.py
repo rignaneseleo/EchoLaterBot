@@ -61,6 +61,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif update.message.audio:
         message_type = "audio"
         content = update.message.audio.file_id
+    elif update.message.voice:
+        message_type = "voice"
+        content = update.message.voice.file_id
     elif update.message.video:
         message_type = "video"
         content = update.message.video.file_id
@@ -86,7 +89,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             data=(user_id, message_type, content, message_id),
         )
         await update.message.reply_text(
-            f"I'll remind you about this in {delay_seconds:.2f} seconds 😘",
+            f"I'll remind you about this in {delay_seconds} seconds 😘",
             reply_to_message_id=message_id,
         )
     else:
@@ -103,6 +106,8 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
         await context.bot.send_photo(user_id, content, reply_to_message_id=message_id)
     elif message_type == "audio":
         await context.bot.send_audio(user_id, content, reply_to_message_id=message_id)
+    elif message_type == "voice":
+        await context.bot.send_voice(user_id, content, reply_to_message_id=message_id)
     elif message_type == "video":
         await context.bot.send_video(user_id, content, reply_to_message_id=message_id)
 
