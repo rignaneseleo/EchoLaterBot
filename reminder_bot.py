@@ -37,28 +37,43 @@ def setup_database():
     c = conn.cursor()
     c.execute(
         """CREATE TABLE IF NOT EXISTS reminders
-                 (user_id INTEGER, message TEXT, scheduled_time REAL, message_id INTEGER)"""
+                 (user_id INTEGER, message_type TEXT, content TEXT, scheduled_time REAL, message_id INTEGER)"""
     )
     conn.commit()
     conn.close()
 
 
-async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
-    Echo the user message after a random delay and store it in the database.
+    Handle different types of messages (text, photo, audio, video) and store them in the database.
     """
     user_id = update.effective_user.id
-    message = update.message.text
     message_id = update.message.message_id
     delay_seconds = random.uniform(3600, 172800)  # Random delay between 1h and 48h
     delay_seconds = 5
+
+    if update.message.text:
+        message_type = "text"
+        content = update.message.text
+    elif update.message.photo:
+        message_type = "photo"
+        content = update.message.photo[-1].file_id
+    elif update.message.audio:
+        message_type = "audio"
+        content = update.message.audio.file_id
+    elif update.message.video:
+        message_type = "video"
+        content = update.message.video.file_id
+    else:
+        await update.message.reply_text("Sorry, I can't handle this type of message.")
+        return
 
     # Store the message in the database
     conn = sqlite3.connect("reminders.db")
     c = conn.cursor()
     c.execute(
-        "INSERT INTO reminders VALUES (?, ?, ?, ?)",
-        (user_id, message, delay_seconds, message_id),
+        "INSERT INTO reminders VALUES (?, ?, ?, ?, ?)",
+        (user_id, message_type, content, delay_seconds, message_id),
     )
     conn.commit()
     conn.close()
@@ -66,10 +81,12 @@ async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     # Schedule the reminder
     if context.job_queue:
         context.job_queue.run_once(
-            send_reminder, delay_seconds, data=(user_id, message, message_id)
+            send_reminder,
+            delay_seconds,
+            data=(user_id, message_type, content, message_id),
         )
         await update.message.reply_text(
-            f"I'll remind you about this in {delay_seconds} seconds 😘",
+            f"I'll remind you about this in {delay_seconds:.2f} seconds 😘",
             reply_to_message_id=message_id,
         )
     else:
@@ -78,15 +95,23 @@ async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a reminder to the user and remove it from the database."""
-    user_id, message, message_id = context.job.data
-    await context.bot.send_message(user_id, message, reply_to_message_id=message_id)
+    user_id, message_type, content, message_id = context.job.data
+
+    if message_type == "text":
+        await context.bot.send_message(user_id, content, reply_to_message_id=message_id)
+    elif message_type == "photo":
+        await context.bot.send_photo(user_id, content, reply_to_message_id=message_id)
+    elif message_type == "audio":
+        await context.bot.send_audio(user_id, content, reply_to_message_id=message_id)
+    elif message_type == "video":
+        await context.bot.send_video(user_id, content, reply_to_message_id=message_id)
 
     # Remove the reminder from the database
     conn = sqlite3.connect("reminders.db")
     c = conn.cursor()
     c.execute(
-        "DELETE FROM reminders WHERE user_id = ? AND message = ? AND message_id = ?",
-        (user_id, message, message_id),
+        "DELETE FROM reminders WHERE user_id = ? AND content = ? AND message_id = ?",
+        (user_id, content, message_id),
     )
     conn.commit()
     conn.close()
@@ -126,7 +151,9 @@ def main() -> None:
 
     # Add handlers
     application.add_handler(CommandHandler("delete_all_memos", delete_all_memos))
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, echo))
+    application.add_handler(
+        MessageHandler(filters.ALL & ~filters.COMMAND, handle_message)
+    )
 
     # Start the Bot
     application.run_polling()
