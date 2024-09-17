@@ -45,7 +45,7 @@ def setup_database():
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
-    Handle different types of messages (text, photo, audio, video) and store them in the database.
+    Handle different types of messages (text, photo, audio, video, voice, video_note) and store them in the database.
     """
     user_id = update.effective_user.id
     message_id = update.message.message_id
@@ -67,6 +67,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif update.message.video:
         message_type = "video"
         content = update.message.video.file_id
+    elif update.message.video_note:
+        message_type = "video_note"
+        content = update.message.video_note.file_id
     else:
         await update.message.reply_text("Sorry, I can't handle this type of message.")
         return
@@ -110,6 +113,10 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
         await context.bot.send_voice(user_id, content, reply_to_message_id=message_id)
     elif message_type == "video":
         await context.bot.send_video(user_id, content, reply_to_message_id=message_id)
+    elif message_type == "video_note":
+        await context.bot.send_video_note(
+            user_id, content, reply_to_message_id=message_id
+        )
 
     # Remove the reminder from the database
     conn = sqlite3.connect("reminders.db")
@@ -164,5 +171,7 @@ def main() -> None:
     application.run_polling()
 
 
+if __name__ == "__main__":
+    main()
 if __name__ == "__main__":
     main()
