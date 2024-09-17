@@ -79,9 +79,7 @@ async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a reminder to the user and remove it from the database."""
     user_id, message, message_id = context.job.data
-    await context.bot.send_message(
-        user_id, "Here's your reminder:", reply_to_message_id=message_id
-    )
+    await context.bot.send_message(user_id, message, reply_to_message_id=message_id)
 
     # Remove the reminder from the database
     conn = sqlite3.connect("reminders.db")
