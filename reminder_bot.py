@@ -1,6 +1,7 @@
 """
 A Telegram bot that echoes messages back to users after a random delay.
 It uses SQLite to store reminders and allows users to delete all their memos.
+Supports text, photo, audio, video, voice, video note, sticker, animated GIF, document, and location messages.
 """
 
 import logging
@@ -45,7 +46,8 @@ def setup_database():
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
-    Handle different types of messages (text, photo, audio, video, voice, video_note) and store them in the database.
+    Handle different types of messages (text, photo, audio, video, voice, video_note, sticker, animation, document, location)
+    and store them in the database.
     """
     user_id = update.effective_user.id
     message_id = update.message.message_id
@@ -70,6 +72,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif update.message.video_note:
         message_type = "video_note"
         content = update.message.video_note.file_id
+    elif update.message.sticker:
+        message_type = "sticker"
+        content = update.message.sticker.file_id
+    elif update.message.animation:
+        message_type = "animation"
+        content = update.message.animation.file_id
+    elif update.message.document:
+        message_type = "document"
+        content = update.message.document.file_id
+    elif update.message.location:
+        message_type = "location"
+        content = (
+            f"{update.message.location.latitude},{update.message.location.longitude}"
+        )
     else:
         await update.message.reply_text("Sorry, I can't handle this type of message.")
         return
@@ -116,6 +132,21 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     elif message_type == "video_note":
         await context.bot.send_video_note(
             user_id, content, reply_to_message_id=message_id
+        )
+    elif message_type == "sticker":
+        await context.bot.send_sticker(user_id, content, reply_to_message_id=message_id)
+    elif message_type == "animation":
+        await context.bot.send_animation(
+            user_id, content, reply_to_message_id=message_id
+        )
+    elif message_type == "document":
+        await context.bot.send_document(
+            user_id, content, reply_to_message_id=message_id
+        )
+    elif message_type == "location":
+        latitude, longitude = map(float, content.split(","))
+        await context.bot.send_location(
+            user_id, latitude, longitude, reply_to_message_id=message_id
         )
 
     # Remove the reminder from the database
