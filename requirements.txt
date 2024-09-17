@@ -1,2 +1,5 @@
-python-telegram-bot==20.6
+python-telegram-bot[job-queue]==20.6
 flake8
+aiohttp==3.8.4
+python-dotenv
+pylint
