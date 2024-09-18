@@ -51,8 +51,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     """
     user_id = update.effective_user.id
     message_id = update.message.message_id
-    delay_seconds = random.uniform(3600, 172800)  # Random delay between 1h and 48h
-    delay_seconds = 5
+    delay_seconds = random.randint(3600, 172800)  # Random delay between 1h and 48h
+    # This generates a random integer between 3600 (1 hour) and 172800 (48 hours)
+    # For example, it might generate 95987, which is about 26.66 hours
+    # The randint function ensures we get an integer number of seconds
 
     if update.message.text:
         message_type = "text"
@@ -109,7 +111,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             name=str(user_id),
         )
         await update.message.reply_text(
-            f"I'll remind you about this in {delay_seconds} seconds 😘",
+            f"I'll remind you about this in {delay_seconds} seconds 🔮",
             reply_to_message_id=message_id,
         )
     else:
