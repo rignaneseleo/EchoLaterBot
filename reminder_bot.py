@@ -20,6 +20,7 @@ from telegram.ext import (
 from telegram.ext import JobQueue
 from dotenv import load_dotenv
 import aiohttp
+import json
 
 # Enable logging
 logging.basicConfig(
@@ -40,7 +41,7 @@ def setup_database():
     c = conn.cursor()
     c.execute(
         """CREATE TABLE IF NOT EXISTS reminders
-                 (user_id INTEGER, message_type TEXT, content TEXT, scheduled_time REAL, message_id INTEGER)"""
+                 (user_id INTEGER, message_type TEXT, content TEXT, scheduled_time REAL, message_id INTEGER, initial_message_ids TEXT)"""
     )
     conn.commit()
     conn.close()
@@ -116,12 +117,33 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             },
         )
 
+    # Create an inline keyboard with a cancel button
+    keyboard = [
+        [InlineKeyboardButton("Cancel Reminder", callback_data=f"cancel_{message_id}")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    # Send the initial message and get its message_id
+    initial_message = await update.message.reply_text(
+        f"I'll remind you about this in {delay_seconds} seconds 🔮",
+        reply_to_message_id=message_id,
+        reply_markup=reply_markup,
+    )
+    initial_message_ids = [initial_message.message_id]
+
     # Store the message in the database
     conn = sqlite3.connect("reminders.db")
     c = conn.cursor()
     c.execute(
-        "INSERT INTO reminders VALUES (?, ?, ?, ?, ?)",
-        (user_id, message_type, content, delay_seconds, message_id),
+        "INSERT INTO reminders VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            user_id,
+            message_type,
+            content,
+            delay_seconds,
+            message_id,
+            json.dumps(initial_message_ids),
+        ),
     )
     conn.commit()
     conn.close()
@@ -131,24 +153,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         job = context.job_queue.run_once(
             send_reminder,
             delay_seconds,
-            data=(user_id, message_type, content, message_id),
+            data=(user_id, message_type, content, message_id, initial_message_ids),
             name=str(user_id),
-        )
-
-        # Create an inline keyboard with a cancel button
-        keyboard = [
-            [
-                InlineKeyboardButton(
-                    "Cancel Reminder", callback_data=f"cancel_{message_id}"
-                )
-            ]
-        ]
-        reply_markup = InlineKeyboardMarkup(keyboard)
-
-        await update.message.reply_text(
-            f"I'll remind you about this in {delay_seconds} seconds 🔮",
-            reply_to_message_id=message_id,
-            reply_markup=reply_markup,
         )
     else:
         await update.message.reply_text("Sorry, I can't schedule reminders right now.")
@@ -156,36 +162,63 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a reminder to the user and remove it from the database."""
-    user_id, message_type, content, message_id = context.job.data
+    user_id, message_type, content, message_id, initial_message_ids = context.job.data
+
+    # Create an inline keyboard with a snooze button and a done button
+    keyboard = [
+        [
+            InlineKeyboardButton(
+                "Snooze for 1 hour", callback_data=f"snooze_{message_id}_3600"
+            ),
+            InlineKeyboardButton("Done", callback_data=f"done_{message_id}"),
+        ]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
 
     if message_type == "text":
-        await context.bot.send_message(user_id, content, reply_to_message_id=message_id)
+        await context.bot.send_message(
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
+        )
     elif message_type == "photo":
-        await context.bot.send_photo(user_id, content, reply_to_message_id=message_id)
+        await context.bot.send_photo(
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
+        )
     elif message_type == "audio":
-        await context.bot.send_audio(user_id, content, reply_to_message_id=message_id)
+        await context.bot.send_audio(
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
+        )
     elif message_type == "voice":
-        await context.bot.send_voice(user_id, content, reply_to_message_id=message_id)
+        await context.bot.send_voice(
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
+        )
     elif message_type == "video":
-        await context.bot.send_video(user_id, content, reply_to_message_id=message_id)
+        await context.bot.send_video(
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
+        )
     elif message_type == "video_note":
         await context.bot.send_video_note(
-            user_id, content, reply_to_message_id=message_id
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
         )
     elif message_type == "sticker":
-        await context.bot.send_sticker(user_id, content, reply_to_message_id=message_id)
+        await context.bot.send_sticker(
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
+        )
     elif message_type == "animation":
         await context.bot.send_animation(
-            user_id, content, reply_to_message_id=message_id
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
         )
     elif message_type == "document":
         await context.bot.send_document(
-            user_id, content, reply_to_message_id=message_id
+            user_id, content, reply_to_message_id=message_id, reply_markup=reply_markup
         )
     elif message_type == "location":
         latitude, longitude = map(float, content.split(","))
         await context.bot.send_location(
-            user_id, latitude, longitude, reply_to_message_id=message_id
+            user_id,
+            latitude,
+            longitude,
+            reply_to_message_id=message_id,
+            reply_markup=reply_markup,
         )
 
     # Remove the reminder from the database
@@ -197,6 +230,15 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     conn.commit()
     conn.close()
+
+    # Delete the initial messages
+    for initial_message_id in initial_message_ids:
+        try:
+            await context.bot.delete_message(
+                chat_id=user_id, message_id=initial_message_id
+            )
+        except Exception as e:
+            logger.error(f"Failed to delete initial message: {e}")
 
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -258,6 +300,67 @@ async def cancel_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
 
 
+async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Snooze a reminder for a specified duration."""
+    query = update.callback_query
+    await query.answer()
+
+    user_id = update.effective_user.id
+    message_id, snooze_duration = map(int, query.data.split("_")[1:])
+
+    # Retrieve the reminder details from the database
+    conn = sqlite3.connect("reminders.db")
+    c = conn.cursor()
+    c.execute(
+        "SELECT message_type, content FROM reminders WHERE user_id = ? AND message_id = ?",
+        (user_id, message_id),
+    )
+    result = c.fetchone()
+    conn.close()
+
+    if result:
+        message_type, content = result
+        # Schedule a new reminder
+        context.job_queue.run_once(
+            send_reminder,
+            snooze_duration,
+            data=(user_id, message_type, content, message_id, []),
+            name=str(user_id),
+        )
+        await query.edit_message_text(
+            f"Reminder snoozed for {snooze_duration // 3600} hour(s)."
+        )
+    else:
+        await query.message.delete()
+
+
+async def done_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Mark a reminder as done, remove the buttons, and delete from the database."""
+    query = update.callback_query
+    await query.answer()
+
+    user_id = update.effective_user.id
+    message_id = int(query.data.split("_")[1])
+
+    # Remove the reminder from the database
+    conn = sqlite3.connect("reminders.db")
+    c = conn.cursor()
+    c.execute(
+        "DELETE FROM reminders WHERE user_id = ? AND message_id = ?",
+        (user_id, message_id),
+    )
+    deleted_count = c.rowcount
+    conn.commit()
+    conn.close()
+
+    # Remove the buttons
+    await query.edit_message_reply_markup(reply_markup=None)
+    if deleted_count > 0:
+        await query.message.delete()
+    else:
+        await query.message.delete()
+
+
 def main() -> None:
     """Set up and run the bot."""
     # Set up the database
@@ -276,6 +379,8 @@ def main() -> None:
         MessageHandler(filters.ALL & ~filters.COMMAND, handle_message)
     )
     application.add_handler(CallbackQueryHandler(cancel_reminder, pattern="^cancel_"))
+    application.add_handler(CallbackQueryHandler(snooze_reminder, pattern="^snooze_"))
+    application.add_handler(CallbackQueryHandler(done_reminder, pattern="^done_"))
 
     # Start the Bot
     application.run_polling()
