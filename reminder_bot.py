@@ -8,16 +8,18 @@ import logging
 import random
 import sqlite3
 import os
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application,
     CommandHandler,
     MessageHandler,
+    CallbackQueryHandler,
     filters,
     ContextTypes,
 )
 from telegram.ext import JobQueue
 from dotenv import load_dotenv
+import aiohttp
 
 # Enable logging
 logging.basicConfig(
@@ -92,6 +94,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("Sorry, I can't handle this type of message.")
         return
 
+    # Track the event with Simple Analytics
+    # Track the event with Simple Analytics server-side
+    async with aiohttp.ClientSession() as session:
+        await session.post(
+            "https://queue.simpleanalyticscdn.com/events",
+            json={
+                "type": "event",
+                "event": message_type,
+                "hostname": "echolaterbot.com",
+                "ua": "TelegramBot/1.0 (+https://echolaterbot.com/)",
+                "unique": str(user_id),
+                "data": {
+                    "user_id": user_id,
+                    "message_id": message_id,
+                },
+            },
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "TelegramBot/1.0 (+https://echolaterbot.com/)",
+            },
+        )
+
     # Store the message in the database
     conn = sqlite3.connect("reminders.db")
     c = conn.cursor()
@@ -110,9 +134,21 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             data=(user_id, message_type, content, message_id),
             name=str(user_id),
         )
+
+        # Create an inline keyboard with a cancel button
+        keyboard = [
+            [
+                InlineKeyboardButton(
+                    "Cancel Reminder", callback_data=f"cancel_{message_id}"
+                )
+            ]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+
         await update.message.reply_text(
             f"I'll remind you about this in {delay_seconds} seconds 🔮",
             reply_to_message_id=message_id,
+            reply_markup=reply_markup,
         )
     else:
         await update.message.reply_text("Sorry, I can't schedule reminders right now.")
@@ -187,6 +223,41 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("You don't have any reminders to delete.")
 
 
+async def cancel_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Cancel a specific reminder."""
+    query = update.callback_query
+    await query.answer()
+
+    user_id = update.effective_user.id
+    message_id = int(query.data.split("_")[1])
+
+    # Remove the reminder from the database
+    conn = sqlite3.connect("reminders.db")
+    c = conn.cursor()
+    c.execute(
+        "DELETE FROM reminders WHERE user_id = ? AND message_id = ?",
+        (user_id, message_id),
+    )
+    deleted_count = c.rowcount
+    conn.commit()
+    conn.close()
+
+    # Remove the scheduled job
+    if context.job_queue:
+        current_jobs = context.job_queue.get_jobs_by_name(str(user_id))
+        for job in current_jobs:
+            if job.data[3] == message_id:
+                job.schedule_removal()
+                break
+
+    if deleted_count > 0:
+        await query.edit_message_text("Reminder cancelled successfully!")
+    else:
+        await query.edit_message_text(
+            "This reminder has already been sent or cancelled."
+        )
+
+
 def main() -> None:
     """Set up and run the bot."""
     # Set up the database
@@ -204,6 +275,7 @@ def main() -> None:
     application.add_handler(
         MessageHandler(filters.ALL & ~filters.COMMAND, handle_message)
     )
+    application.add_handler(CallbackQueryHandler(cancel_reminder, pattern="^cancel_"))
 
     # Start the Bot
     application.run_polling()
