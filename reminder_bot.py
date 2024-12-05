@@ -58,6 +58,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # This generates a random integer between 3600 (1 hour) and 172800 (48 hours)
     # For example, it might generate 95987, which is about 26.66 hours
     # The randint function ensures we get an integer number of seconds
+    # delay_seconds = 10
 
     if update.message.text:
         message_type = "text"
@@ -273,18 +274,7 @@ async def cancel_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user_id = update.effective_user.id
     message_id = int(query.data.split("_")[1])
 
-    # Remove the reminder from the database
-    conn = sqlite3.connect("reminders.db")
-    c = conn.cursor()
-    c.execute(
-        "DELETE FROM reminders WHERE user_id = ? AND message_id = ?",
-        (user_id, message_id),
-    )
-    deleted_count = c.rowcount
-    conn.commit()
-    conn.close()
-
-    # Remove the scheduled job
+    # Remove the scheduled job first
     if context.job_queue:
         current_jobs = context.job_queue.get_jobs_by_name(str(user_id))
         for job in current_jobs:
@@ -292,12 +282,25 @@ async def cancel_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 job.schedule_removal()
                 break
 
-    if deleted_count > 0:
-        await query.edit_message_text("Reminder cancelled successfully!")
-    else:
-        await query.edit_message_text(
-            "This reminder has already been sent or cancelled."
+    # Remove the reminder from the database
+    conn = sqlite3.connect("reminders.db")
+    c = conn.cursor()
+    try:
+        c.execute(
+            "DELETE FROM reminders WHERE user_id = ? AND message_id = ?",
+            (user_id, message_id),
         )
+        deleted_count = c.rowcount
+        conn.commit()
+
+        if deleted_count > 0:
+            await query.edit_message_text("Reminder cancelled successfully!")
+        else:
+            await query.edit_message_text(
+                "This reminder has already been sent or cancelled."
+            )
+    finally:
+        conn.close()
 
 
 async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
