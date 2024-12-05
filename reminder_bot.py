@@ -126,7 +126,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     # Send the initial message and get its message_id
     initial_message = await update.message.reply_text(
-        f"I'll remind you about this in {delay_seconds} seconds 🔮",
+        f"I'll remind you about this later ✨",
         reply_to_message_id=message_id,
         reply_markup=reply_markup,
     )
