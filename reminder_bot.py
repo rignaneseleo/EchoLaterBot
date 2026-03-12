@@ -171,6 +171,9 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
             InlineKeyboardButton(
                 "Snooze for 1 hour", callback_data=f"snooze_{message_id}_3600"
             ),
+            InlineKeyboardButton(
+                "Random snooze", callback_data=f"snooze_{message_id}_random"
+            ),
             InlineKeyboardButton("Done", callback_data=f"done_{message_id}"),
         ]
     ]
@@ -309,7 +312,16 @@ async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await query.answer()
 
     user_id = update.effective_user.id
-    message_id, snooze_duration = map(int, query.data.split("_")[1:])
+    _, message_id_str, snooze_value = query.data.split("_")
+    message_id = int(message_id_str)
+    if snooze_value == "random":
+        snooze_duration = random.randint(3600, 172800)  # 1h to 48h
+        snooze_message = (
+            f"Reminder snoozed for a random delay: {snooze_duration // 3600} hour(s)."
+        )
+    else:
+        snooze_duration = int(snooze_value)
+        snooze_message = f"Reminder snoozed for {snooze_duration // 3600} hour(s)."
 
     # Retrieve the reminder details from the database
     conn = sqlite3.connect("reminders.db")
@@ -330,9 +342,7 @@ async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             data=(user_id, message_type, content, message_id, []),
             name=str(user_id),
         )
-        await query.edit_message_text(
-            f"Reminder snoozed for {snooze_duration // 3600} hour(s)."
-        )
+        await query.edit_message_text(snooze_message)
     else:
         await query.message.delete()
 
