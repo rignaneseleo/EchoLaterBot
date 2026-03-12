@@ -1,48 +1,39 @@
 # EchoLaterBot
 
-## Setup
+EchoLaterBot is a Telegram reminder bot that sends your messages back after a random delay.
 
-1. Create a virtual environment:
-   ```
+The bot is live on Telegram at `@EchoLaterBot`.
+
+## Features
+
+- Supports text, photo, audio, video, voice, video note, sticker, GIF, document, and location messages.
+- Random reminder delay between 1 and 48 hours.
+- Reminder actions: cancel, snooze for 1 hour, or mark as done.
+- `/reset` command to remove all pending reminders for a user.
+
+## Local Setup
+
+1. Create and activate a virtual environment:
+   ```bash
    python3 -m venv venv
+   source venv/bin/activate
    ```
 
-2. Activate the virtual environment:
-   - On macOS and Linux:
-     ```
-     source venv/bin/activate
-     ```
-   - On Windows:
-     ```
-     venv\Scripts\activate
-     ```
-
-3. Install dependencies:
-   ```
-   pip install "python-telegram-bot[job-queue]"
+2. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
    ```
 
-4. Create a `.env` file in the project root:
-   ```
+3. Create a `.env` file in the project root:
+   ```env
    BOT_TOKEN=your_bot_token_here
    ```
 
-5. Run the bot:
-   ```
+4. Start the bot:
+   ```bash
    python reminder_bot.py
    ```
 
-## Configuration
-
-- Ensure your `.env` file contains the necessary bot token.
-- Adjust any other configuration parameters in `reminder_bot.py` as needed.
-
-## Development
-
-- Use `pip freeze > requirements.txt` to update dependencies.
-- Follow PEP 8 style guidelines for Python code.
-
 ## Deployment
 
-- Set up appropriate environment variables on your hosting platform.
-- Ensure the job queue is properly configured for your hosting environment.
+See `DEPLOY.md` for VPS deployment instructions.

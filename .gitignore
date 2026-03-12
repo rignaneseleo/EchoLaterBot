@@ -24,7 +24,6 @@ Thumbs.db
 
 # Dependency management
 pip-lock.txt
-requirements.txt
 
 # Distribution / packaging
 dist/
