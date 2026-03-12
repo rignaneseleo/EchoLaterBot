@@ -3,6 +3,7 @@
 EchoLaterBot is a Telegram reminder bot that sends your messages back after a random delay.
 
 The bot is live on Telegram at `@EchoLaterBot`.
+Open it directly: [https://t.me/EchoLaterBot](https://t.me/EchoLaterBot)
 
 ## Features
 
