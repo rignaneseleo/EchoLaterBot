@@ -42,7 +42,9 @@ class ReminderTest(unittest.IsolatedAsyncioTestCase):
         self.reply = AsyncMock(return_value=SimpleNamespace(message_id=8))
         self.update = SimpleNamespace(
             effective_user=SimpleNamespace(id=5),
-            message=SimpleNamespace(message_id=7, reply_text=self.reply),
+            message=SimpleNamespace(
+                message_id=7, reply_text=self.reply, delete=AsyncMock()
+            ),
         )
         self.bot = AsyncMock()
 
@@ -115,6 +117,14 @@ class ReminderTest(unittest.IsolatedAsyncioTestCase):
             await self.deliver()
         self.assertEqual(other, [True])
         self.bot.send_message.assert_not_awaited()
+
+    async def test_start_message_is_deleted_only_for_links(self):
+        await self.start()
+        self.update.message.delete.assert_not_awaited()
+        self.update.message.delete.side_effect = Forbidden("no")
+        await self.start("s_1234567890_42")
+        self.update.message.delete.assert_awaited_once()
+        self.assertEqual(sql("SELECT COUNT(*) FROM reminders"), [(1,)])
 
     async def test_second_tap_shows_the_pending_reminder(self):
         await self.start("s_1234567890_42")

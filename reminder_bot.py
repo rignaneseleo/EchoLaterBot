@@ -113,6 +113,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if link:
         if not await show_pending_link(update, link):
             await create_reminder(update, "link", link, event="start_link")
+        # The chat shows only a bare "/start", which says nothing to the user
+        try:
+            await update.message.delete()
+        except TelegramError as e:
+            logger.warning(f"Could not delete the start message: {e}")
     else:
         await update.message.reply_text(
             "Send me anything and I'll send it back to you later ✨"
