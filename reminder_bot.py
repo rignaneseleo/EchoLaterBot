@@ -111,7 +111,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Greet the user, or set a reminder about the message a start link points to."""
     link = message_link(context.args[0]) if context.args else None
     if link:
-        await create_reminder(update, "link", link, event="start_link")
+        if not await show_pending_link(update, link):
+            await create_reminder(update, "link", link, event="start_link")
+        # The chat shows only a bare "/start", which says nothing to the user
+        try:
+            await update.message.delete()
+        except TelegramError as e:
+            logger.warning(f"Could not delete the start message: {e}")
     else:
         await update.message.reply_text(
             "Send me anything and I'll send it back to you later ✨"
@@ -125,6 +131,65 @@ def message_link(payload: str) -> str | None:
     """
     match = re.fullmatch(r"s_([0-9]{1,16})_([0-9]{1,16})", payload)
     return f"https://t.me/c/{match[1]}/{match[2]}" if match else None
+
+
+def confirmation_text(message_type: str, content: str, when: str = "later") -> str:
+    """Text of the confirmation message, which stays in the chat until delivery."""
+    # A start link shows up in the chat as a bare "/start", so spell out the target
+    if message_type == "link":
+        return f"I'll remind you about this message {when} ✨\n{content}"
+    return f"I'll remind you about this {when} ✨"
+
+
+def confirmation_keyboard(message_id: int) -> InlineKeyboardMarkup:
+    """Buttons to pick the time of a pending reminder, or cancel it."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    "🎲 Random", callback_data=f"set_{message_id}_random"
+                ),
+                InlineKeyboardButton("+1d", callback_data=f"set_{message_id}_{DAY}"),
+                InlineKeyboardButton(
+                    "+7d", callback_data=f"set_{message_id}_{7 * DAY}"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "Cancel Reminder", callback_data=f"cancel_{message_id}"
+                )
+            ],
+        ]
+    )
+
+
+async def show_pending_link(update: Update, link: str) -> bool:
+    """If the user already has a pending reminder for this link, show that one."""
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute(
+        "SELECT rowid, message_id FROM reminders WHERE user_id = ?"
+        " AND message_type = 'link' AND content = ? AND due_at IS NOT NULL",
+        (update.effective_user.id, link),
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return False
+
+    rowid, message_id = row
+    sent = await update.message.reply_text(
+        f"You already have a reminder for this message ✨\n{link}",
+        reply_markup=confirmation_keyboard(message_id),
+    )
+    # Remove this message too when the reminder is delivered
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "UPDATE reminders SET initial_message_ids ="
+        " json_insert(initial_message_ids, '$[#]', ?) WHERE rowid = ?",
+        (sent.message_id, rowid),
+    )
+    conn.commit()
+    conn.close()
+    return True
 
 
 async def create_reminder(
@@ -160,24 +225,11 @@ async def create_reminder(
             },
         )
 
-    # Create an inline keyboard with a cancel button
-    keyboard = [
-        [InlineKeyboardButton("Cancel Reminder", callback_data=f"cancel_{message_id}")]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-
     # Send the initial message and get its message_id
-    # A start link shows up in the chat as a bare "/start", so spell out the target
-    # instead of quoting it.
-    is_link = message_type == "link"
     initial_message = await update.message.reply_text(
-        (
-            f"I'll remind you about this message later ✨\n{content}"
-            if is_link
-            else "I'll remind you about this later ✨"
-        ),
-        reply_to_message_id=None if is_link else message_id,
-        reply_markup=reply_markup,
+        confirmation_text(message_type, content),
+        reply_to_message_id=None if message_type == "link" else message_id,
+        reply_markup=confirmation_keyboard(message_id),
     )
     initial_message_ids = [initial_message.message_id]
 
@@ -323,8 +375,15 @@ async def send_reminder(
             await context.bot.delete_message(
                 chat_id=user_id, message_id=initial_message_id
             )
-        except Exception as e:
-            logger.error(f"Failed to delete initial message: {e}")
+        except TelegramError:
+            # Telegram refuses to delete messages older than 48 hours, so at least
+            # remove the buttons, which no longer apply
+            try:
+                await context.bot.edit_message_reply_markup(
+                    chat_id=user_id, message_id=initial_message_id
+                )
+            except TelegramError as e:
+                logger.warning(f"Could not clean up a confirmation: {e}")
 
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -372,6 +431,48 @@ async def cancel_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
     finally:
         conn.close()
+
+
+async def set_reminder_time(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Change the time of a pending reminder from its confirmation message."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    _, message_id, value = query.data.split("_")
+    if value == "random":
+        delay, when = random.randint(3600, 172800), "later"  # 1h to 48h
+    else:
+        delay = int(value)
+        days = delay // DAY
+        when = f"in {days} day{'s' if days > 1 else ''}"
+
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute(
+        "UPDATE reminders SET due_at = ?"
+        " WHERE user_id = ? AND message_id = ? AND due_at IS NOT NULL",
+        (time.time() + delay, user_id, int(message_id)),
+    )
+    conn.commit()
+    row = c.execute(
+        "SELECT message_type, content FROM reminders"
+        " WHERE user_id = ? AND message_id = ? AND due_at IS NOT NULL",
+        (user_id, int(message_id)),
+    ).fetchone()
+    conn.close()
+
+    if row is None:
+        await query.answer()
+        await query.edit_message_text(
+            "This reminder has already been sent or cancelled."
+        )
+        return
+
+    await query.answer(f"I'll remind you {when} ✨")
+    text = confirmation_text(*row, when)
+    if query.message.text != text:  # Telegram rejects an edit that changes nothing
+        await query.edit_message_text(
+            text, reply_markup=confirmation_keyboard(int(message_id))
+        )
 
 
 async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -466,6 +567,7 @@ def main() -> None:
         MessageHandler(filters.ALL & ~filters.COMMAND, handle_message)
     )
     application.add_handler(CallbackQueryHandler(cancel_reminder, pattern="^cancel_"))
+    application.add_handler(CallbackQueryHandler(set_reminder_time, pattern="^set_"))
     application.add_handler(CallbackQueryHandler(snooze_reminder, pattern="^snooze_"))
     application.add_handler(CallbackQueryHandler(done_reminder, pattern="^done_"))
 
