@@ -37,8 +37,9 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 if not BOT_TOKEN:
     raise ValueError("BOT_TOKEN not found in environment variables")
 
-DB_PATH = os.path.join(os.getenv("DATA_DIR", "."), "reminders.db")
+DB_PATH = os.path.join(os.getenv("DATA_DIR") or ".", "reminders.db")
 DELIVERY_INTERVAL = 60  # seconds between checks for due reminders
+DAY = 86400  # seconds
 
 
 def setup_database():
@@ -212,6 +213,14 @@ def set_due_at(rowid: int, old: float | None, new: float | None) -> bool:
     return c.rowcount == 1
 
 
+def delete_undelivered(rowid: int) -> None:
+    """Delete a claimed reminder that Telegram refused to deliver."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("DELETE FROM reminders WHERE rowid = ? AND due_at IS NULL", (rowid,))
+    conn.commit()
+    conn.close()
+
+
 async def deliver_due_reminders(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send every reminder that is due, including those missed while offline."""
     conn = sqlite3.connect(DB_PATH)
@@ -230,6 +239,7 @@ async def deliver_due_reminders(context: ContextTypes.DEFAULT_TYPE) -> None:
             await send_reminder(context, *reminder, json.loads(initial_message_ids))
         except (BadRequest, Forbidden) as e:
             logger.error(f"Dropped reminder {rowid}: {e}")
+            delete_undelivered(rowid)
         except TelegramError as e:
             logger.warning(f"Will retry reminder {rowid}: {e}")
             set_due_at(rowid, None, due_at)
@@ -245,17 +255,15 @@ async def send_reminder(
 ) -> None:
     """Send a reminder to the user."""
 
-    # Create an inline keyboard with a snooze button and a done button
     keyboard = [
         [
             InlineKeyboardButton(
-                "Snooze for 1 hour", callback_data=f"snooze_{message_id}_3600"
+                "💤 Snooze", callback_data=f"snooze_{message_id}_random"
             ),
-            InlineKeyboardButton(
-                "Random snooze", callback_data=f"snooze_{message_id}_random"
-            ),
-            InlineKeyboardButton("Done", callback_data=f"done_{message_id}"),
-        ]
+            InlineKeyboardButton("+1d", callback_data=f"snooze_{message_id}_{DAY}"),
+            InlineKeyboardButton("+7d", callback_data=f"snooze_{message_id}_{7 * DAY}"),
+        ],
+        [InlineKeyboardButton("✅ Done", callback_data=f"done_{message_id}")],
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
@@ -369,7 +377,6 @@ async def cancel_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Snooze a reminder for a specified duration."""
     query = update.callback_query
-    await query.answer()
 
     user_id = update.effective_user.id
     _, message_id_str, snooze_value = query.data.split("_")
@@ -381,7 +388,10 @@ async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
     else:
         snooze_duration = int(snooze_value)
-        snooze_message = f"Reminder snoozed for {snooze_duration // 3600} hour(s)."
+        if snooze_duration >= DAY:
+            snooze_message = f"Reminder snoozed for {snooze_duration // DAY} day(s)."
+        else:
+            snooze_message = f"Reminder snoozed for {snooze_duration // 3600} hour(s)."
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -394,8 +404,13 @@ async def snooze_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     conn.close()
 
     if c.rowcount > 0:
-        await query.edit_message_text(snooze_message)
+        await query.answer(snooze_message)
+        if query.message.text:
+            await query.edit_message_text(snooze_message)
+        else:  # media has no text to edit
+            await query.edit_message_reply_markup(reply_markup=None)
     else:
+        await query.answer()
         await query.message.delete()
 
 

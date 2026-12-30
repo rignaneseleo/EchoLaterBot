@@ -52,8 +52,9 @@ class ReminderTest(unittest.IsolatedAsyncioTestCase):
     async def deliver(self):
         await reminder_bot.deliver_due_reminders(SimpleNamespace(bot=self.bot))
 
-    async def tap(self, handler, data):
+    async def tap(self, handler, data, text="reminder"):
         self.update.callback_query = AsyncMock(data=data)
+        self.update.callback_query.message.text = text
         await handler(self.update, SimpleNamespace())
 
     def make_due(self):
@@ -96,6 +97,44 @@ class ReminderTest(unittest.IsolatedAsyncioTestCase):
         await self.deliver()
         await self.deliver()
         self.assertEqual(self.bot.send_message.await_count, 2)
+        self.assertEqual(sql("SELECT * FROM reminders"), [])
+
+    async def test_two_instances_send_a_reminder_once(self):
+        await self.start("s_1234567890_42")
+        self.make_due()
+        other = []
+        real = reminder_bot.set_due_at
+
+        def claim(rowid, old, new):
+            # A second instance that read the same due row claims it first
+            if not other:
+                other.append(real(rowid, old, new))
+            return real(rowid, old, new)
+
+        with patch.object(reminder_bot, "set_due_at", claim):
+            await self.deliver()
+        self.assertEqual(other, [True])
+        self.bot.send_message.assert_not_awaited()
+
+    async def test_reminder_buttons(self):
+        await self.start("s_1234567890_42")
+        self.make_due()
+        await self.deliver()
+        markup = self.bot.send_message.call_args.kwargs["reply_markup"]
+        self.assertEqual(
+            [[b.callback_data for b in row] for row in markup.inline_keyboard],
+            [["snooze_7_random", "snooze_7_86400", "snooze_7_604800"], ["done_7"]],
+        )
+
+    async def test_snooze_by_days_on_a_photo_removes_the_buttons(self):
+        await self.start("s_1234567890_42")
+        await self.tap(reminder_bot.snooze_reminder, "snooze_7_604800", text=None)
+        query = self.update.callback_query
+        query.answer.assert_awaited_once_with("Reminder snoozed for 7 day(s).")
+        query.edit_message_text.assert_not_awaited()
+        query.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
+        [(due_at,)] = sql("SELECT due_at FROM reminders")
+        self.assertAlmostEqual(due_at, time.time() + 604800, delta=10)
 
     async def test_snooze_then_done(self):
         await self.start("s_1234567890_42")
