@@ -8,7 +8,7 @@ Open it directly: [https://t.me/EchoLaterBot](https://t.me/EchoLaterBot)
 ## Features
 
 - Supports text, photo, audio, video, voice, video note, sticker, GIF, document, and location messages.
-- Random reminder delay between 1 and 48 hours.
+- Random reminder delay between 1 and 48 hours, or pick 1 or 7 days.
 - Reminder actions: cancel, snooze (random delay, 1 day, or 7 days), or mark as done.
 - `/reset` command to remove all pending reminders for a user.
 - Start links: `https://t.me/EchoLaterBot?start=s_<chat>_<message>` sets a reminder with a link to a supergroup message. `<chat>` is the supergroup ID without its `-100` prefix.

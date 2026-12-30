@@ -116,6 +116,59 @@ class ReminderTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other, [True])
         self.bot.send_message.assert_not_awaited()
 
+    async def test_second_tap_shows_the_pending_reminder(self):
+        await self.start("s_1234567890_42")
+        self.update.message.message_id = 9
+        self.reply.return_value = SimpleNamespace(message_id=10)
+        await self.start("s_1234567890_42")
+        self.assertIn("already have a reminder", self.reply.call_args.args[0])
+        markup = self.reply.call_args.kwargs["reply_markup"]
+        self.assertEqual(markup.inline_keyboard[1][0].callback_data, "cancel_7")
+        self.assertEqual(
+            sql("SELECT message_id, initial_message_ids FROM reminders"),
+            [(7, "[8,10]")],
+        )
+
+        await self.start("s_1234567890_43")  # another message
+        self.update.effective_user.id = 6  # another user
+        await self.start("s_1234567890_42")
+        self.assertEqual(sql("SELECT COUNT(*) FROM reminders"), [(3,)])
+
+    async def test_link_can_be_set_again_after_delivery(self):
+        await self.start("s_1234567890_42")
+        self.make_due()
+        await self.deliver()
+        self.update.message.message_id = 9
+        await self.start("s_1234567890_42")
+        self.assertEqual(
+            sql("SELECT message_id FROM reminders WHERE due_at IS NOT NULL"), [(9,)]
+        )
+
+    async def test_pick_the_time_in_the_confirmation(self):
+        await self.start("s_1234567890_42")
+        await self.tap(reminder_bot.set_reminder_time, "set_7_604800")
+        edit = self.update.callback_query.edit_message_text
+        self.assertIn("in 7 days", edit.call_args.args[0])
+        self.assertIn(LINK, edit.call_args.args[0])
+        self.assertIsNotNone(edit.call_args.kwargs["reply_markup"])
+        [(due_at, ids)] = sql("SELECT due_at, initial_message_ids FROM reminders")
+        self.assertAlmostEqual(due_at, time.time() + 604800, delta=10)
+        self.assertEqual(ids, "[8]")
+
+    async def test_random_does_not_send_an_unchanged_edit(self):
+        await self.start("s_1234567890_42")
+        text = self.reply.call_args.args[0]
+        await self.tap(reminder_bot.set_reminder_time, "set_7_random", text=text)
+        self.update.callback_query.edit_message_text.assert_not_awaited()
+        self.update.callback_query.answer.assert_awaited_once()
+
+    async def test_time_buttons_do_not_revive_a_delivered_reminder(self):
+        await self.start("s_1234567890_42")
+        self.make_due()
+        await self.deliver()
+        await self.tap(reminder_bot.set_reminder_time, "set_7_86400")
+        self.assertEqual(sql("SELECT due_at FROM reminders"), [(None,)])
+
     async def test_reminder_buttons(self):
         await self.start("s_1234567890_42")
         self.make_due()
