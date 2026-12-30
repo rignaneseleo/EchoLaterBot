@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("BOT_TOKEN", "123:test-token")
 
-from telegram.error import Forbidden, TimedOut  # noqa: E402
+from telegram.error import BadRequest, Forbidden, TimedOut  # noqa: E402
 
 import reminder_bot  # noqa: E402
 
@@ -177,6 +177,17 @@ class ReminderTest(unittest.IsolatedAsyncioTestCase):
         self.make_due()
         await self.deliver()
         await self.tap(reminder_bot.set_reminder_time, "set_7_86400")
+        self.assertEqual(sql("SELECT due_at FROM reminders"), [(None,)])
+
+    async def test_old_confirmation_loses_its_buttons_on_delivery(self):
+        await self.start("s_1234567890_42")
+        self.make_due()
+        self.bot.delete_message.side_effect = BadRequest("can't be deleted")
+        self.bot.edit_message_reply_markup.side_effect = BadRequest("gone")
+        await self.deliver()
+        self.bot.edit_message_reply_markup.assert_awaited_once_with(
+            chat_id=5, message_id=8
+        )
         self.assertEqual(sql("SELECT due_at FROM reminders"), [(None,)])
 
     async def test_reminder_buttons(self):

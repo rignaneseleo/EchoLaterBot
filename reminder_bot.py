@@ -375,8 +375,15 @@ async def send_reminder(
             await context.bot.delete_message(
                 chat_id=user_id, message_id=initial_message_id
             )
-        except Exception as e:
-            logger.error(f"Failed to delete initial message: {e}")
+        except TelegramError:
+            # Telegram refuses to delete messages older than 48 hours, so at least
+            # remove the buttons, which no longer apply
+            try:
+                await context.bot.edit_message_reply_markup(
+                    chat_id=user_id, message_id=initial_message_id
+                )
+            except TelegramError as e:
+                logger.warning(f"Could not clean up a confirmation: {e}")
 
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
