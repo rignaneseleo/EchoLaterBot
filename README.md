@@ -36,6 +36,13 @@ Open it directly: [https://t.me/EchoLaterBot](https://t.me/EchoLaterBot)
    python reminder_bot.py
    ```
 
+## Configuration
+
+- `BOT_TOKEN` (required): the bot token.
+- `DATA_DIR`: folder for `reminders.db`. The default is the current folder; the Docker image uses `/app/data`. Mount a volume there to keep reminders across deploys.
+
+Run the tests with `python -m unittest`.
+
 ## Deployment
 
 See `DEPLOY.md` for VPS deployment instructions.
