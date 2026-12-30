@@ -6,6 +6,7 @@ Supports text, photo, audio, video, voice, video note, sticker, animated GIF, do
 
 import logging
 import random
+import re
 import sqlite3
 import os
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -52,14 +53,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     Handle different types of messages (text, photo, audio, video, voice, video_note, sticker, animation, document, location)
     and store them in the database.
     """
-    user_id = update.effective_user.id
-    message_id = update.message.message_id
-    delay_seconds = random.randint(3600, 172800)  # Random delay between 1h and 48h
-    # This generates a random integer between 3600 (1 hour) and 172800 (48 hours)
-    # For example, it might generate 95987, which is about 26.66 hours
-    # The randint function ensures we get an integer number of seconds
-    # delay_seconds = 10
-
     if update.message.text:
         message_type = "text"
         content = update.message.text
@@ -96,6 +89,41 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("Sorry, I can't handle this type of message.")
         return
 
+    await create_reminder(update, context, message_type, content, event=message_type)
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Greet the user, or set a reminder about the message a start link points to."""
+    link = message_link(context.args[0]) if context.args else None
+    if link:
+        await create_reminder(update, context, "text", link, event="start_link")
+    else:
+        await update.message.reply_text(
+            "Send me anything and I'll send it back to you later ✨"
+        )
+
+
+def message_link(payload: str) -> str | None:
+    """
+    Turn a start payload "s_<chat>_<message>" into a link to that group message.
+    <chat> is the supergroup ID without its -100 prefix.
+    """
+    match = re.fullmatch(r"s_([0-9]{1,16})_([0-9]{1,16})", payload)
+    return f"https://t.me/c/{match[1]}/{match[2]}" if match else None
+
+
+async def create_reminder(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    message_type: str,
+    content: str,
+    event: str,
+) -> None:
+    """Confirm, store and schedule a reminder with a random delay."""
+    user_id = update.effective_user.id
+    message_id = update.message.message_id
+    delay_seconds = random.randint(3600, 172800)  # Random delay between 1h and 48h
+
     # Track the event with Simple Analytics
     # Track the event with Simple Analytics server-side
     async with aiohttp.ClientSession() as session:
@@ -103,7 +131,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             "https://queue.simpleanalyticscdn.com/events",
             json={
                 "type": "event",
-                "event": message_type,
+                "event": event,
                 "hostname": "echolaterbot.com",
                 "ua": "TelegramBot/1.0 (+https://echolaterbot.com/)",
                 "unique": str(user_id),
@@ -162,7 +190,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Send a reminder to the user and remove it from the database."""
+    """Send a reminder to the user."""
     user_id, message_type, content, message_id, initial_message_ids = context.job.data
 
     # Create an inline keyboard with a snooze button and a done button
@@ -225,15 +253,7 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
             reply_markup=reply_markup,
         )
 
-    # Remove the reminder from the database
-    conn = sqlite3.connect("reminders.db")
-    c = conn.cursor()
-    c.execute(
-        "DELETE FROM reminders WHERE user_id = ? AND content = ? AND message_id = ?",
-        (user_id, content, message_id),
-    )
-    conn.commit()
-    conn.close()
+    # The database row stays until "Done": snoozing reads the content from it.
 
     # Delete the initial messages
     for initial_message_id in initial_message_ids:
@@ -387,6 +407,11 @@ def main() -> None:
     job_queue.set_application(application)
 
     # Add handlers
+    application.add_handler(
+        CommandHandler(
+            "start", start, filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
+        )
+    )
     application.add_handler(CommandHandler("reset", reset))
     application.add_handler(
         MessageHandler(filters.ALL & ~filters.COMMAND, handle_message)
