@@ -190,7 +190,7 @@ async def create_reminder(
 
 
 async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Send a reminder to the user and remove it from the database."""
+    """Send a reminder to the user."""
     user_id, message_type, content, message_id, initial_message_ids = context.job.data
 
     # Create an inline keyboard with a snooze button and a done button
@@ -253,15 +253,7 @@ async def send_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
             reply_markup=reply_markup,
         )
 
-    # Remove the reminder from the database
-    conn = sqlite3.connect("reminders.db")
-    c = conn.cursor()
-    c.execute(
-        "DELETE FROM reminders WHERE user_id = ? AND content = ? AND message_id = ?",
-        (user_id, content, message_id),
-    )
-    conn.commit()
-    conn.close()
+    # The database row stays until "Done": snoozing reads the content from it.
 
     # Delete the initial messages
     for initial_message_id in initial_message_ids:
@@ -415,7 +407,11 @@ def main() -> None:
     job_queue.set_application(application)
 
     # Add handlers
-    application.add_handler(CommandHandler("start", start, filters.ChatType.PRIVATE))
+    application.add_handler(
+        CommandHandler(
+            "start", start, filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
+        )
+    )
     application.add_handler(CommandHandler("reset", reset))
     application.add_handler(
         MessageHandler(filters.ALL & ~filters.COMMAND, handle_message)

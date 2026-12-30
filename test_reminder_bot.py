@@ -52,6 +52,28 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
             context = SimpleNamespace(args=args, job_queue=MagicMock())
             await reminder_bot.start(self.update, context)
             context.job_queue.run_once.assert_not_called()
+            self.assertIn("Send me anything", self.update.message.reply_text.call_args.args[0])
+        self.assertEqual(self.rows(), [])
+
+    async def test_snooze_after_delivery_schedules_the_same_reminder(self):
+        jobs = MagicMock()
+        await reminder_bot.start(
+            self.update, SimpleNamespace(args=["s_1234567890_42"], job_queue=jobs)
+        )
+        data = jobs.run_once.call_args.kwargs["data"]
+        await reminder_bot.send_reminder(
+            SimpleNamespace(job=SimpleNamespace(data=data), bot=AsyncMock())
+        )
+
+        self.update.callback_query = AsyncMock(data="snooze_7_3600")
+        jobs.reset_mock()
+        await reminder_bot.snooze_reminder(self.update, SimpleNamespace(job_queue=jobs))
+        self.assertEqual(jobs.run_once.call_args.args[1], 3600)
+        self.assertEqual(jobs.run_once.call_args.kwargs["data"][2], data[2])
+        self.update.callback_query.message.delete.assert_not_awaited()
+
+        self.update.callback_query = AsyncMock(data="done_7")
+        await reminder_bot.done_reminder(self.update, SimpleNamespace(job_queue=jobs))
         self.assertEqual(self.rows(), [])
 
 
